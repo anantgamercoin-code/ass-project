@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: order-management-api
+    runtime: node
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: CLIENT_URL
+        value: https://your-frontend-domain.com
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_PATH
+        value: /tmp/database.db
+      - key: LOG_LEVEL
+        value: info
+    healthCheckPath: /health
+    disk:
+      name: sqlite-data
+      mountPath: /tmp
+      sizeGB: 1
