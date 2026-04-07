@@ -20,7 +20,7 @@ dotenv.config();
  */
 const env = process.env;
 const PORT = parseInt(env.PORT) || 2000;
-const CLIENT_URL = env.CLIENT_URL || "http://localhost:5173";
+const CLIENT_URL = env.CLIENT_URL || "https://ass-project-5niqqjyui-anants-projects-e5a59ebe.vercel.app";
 const SESSION_SECRET = env.SESSION_SECRET || "super-secret-key";
 const NODE_ENV = env.NODE_ENV || "development";
 const LOG_LEVEL = env.LOG_LEVEL || "info";
