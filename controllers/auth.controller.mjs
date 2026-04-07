@@ -246,3 +246,99 @@ export const getMe = (req, res) => {
     });
   }
 };
+
+/**
+ * ----------------------------------------
+ * 🆕 CREATE USER (REGISTER)
+ * ----------------------------------------
+ */
+
+/**
+ * Validation schema for user creation
+ */
+const createUserSchema = Joi.object({
+  username: Joi.string().min(3).max(50).required(),
+  email: Joi.string().email().required(),
+  password: Joi.string().min(6).required(),
+});
+
+/**
+ * Creates a new user securely.
+ *
+ * @param {import("express").Request} req
+ * @param {import("express").Response} res
+ * @returns {Promise<void>}
+ */
+export async function createUser(req, res) {
+  try {
+    // ✅ Validate input
+    const { error, value } = createUserSchema.validate(req.body);
+
+    if (error) {
+      return res.status(400).json({
+        ok: false,
+        message: "Validation failed",
+        details: error.details[0].message,
+      });
+    }
+
+    const { username, email, password } = value;
+
+    // 🔍 Check existing user (safe helpers)
+    const existingByEmail = User.findByEmail(email);
+    if (existingByEmail) {
+      return res.status(409).json({
+        ok: false,
+        message: "Email already in use",
+      });
+    }
+
+    const existingByUsername = User.findByUsername(username);
+    if (existingByUsername) {
+      return res.status(409).json({
+        ok: false,
+        message: "Username already taken",
+      });
+    }
+
+    // 🔐 Hash password
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    // 💾 Create user (safeCreate prevents crash)
+    const newUser = User.safeCreate({
+      username,
+      email,
+      password: hashedPassword,
+    });
+
+    if (!newUser) {
+      return res.status(500).json({
+        ok: false,
+        message: "Failed to create user",
+      });
+    }
+
+    // 🔥 Auto login (optional but useful)
+    req.session.user = {
+      id: newUser.id,
+      username: newUser.username,
+      email: newUser.email,
+    };
+
+    // ✅ Remove password before sending
+    const safeUser = User.sanitize(newUser);
+
+    return res.status(201).json({
+      ok: true,
+      message: "User created successfully",
+      user: safeUser,
+    });
+  } catch (err) {
+    console.error("[AUTH][CREATE USER ERROR]", err);
+
+    return res.status(500).json({
+      ok: false,
+      message: "User creation failed",
+    });
+  }
+}
