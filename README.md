@@ -1,67 +1,64 @@
 # Order Management Backend API
 
-A robust, production-ready backend API for order management systems built with Node.js, Express, and SQLite. Features real-time updates via Socket.IO, secure authentication, and comprehensive logging.
+A Node.js + Express backend for order management with JWT-based authentication, MySQL database support via Sequelize, and real-time Socket.IO dashboard events.
 
 ## 🚀 Features
 
-- **Authentication & Authorization**: Session-based auth with bcrypt password hashing
-- **Real-time Communication**: Socket.IO for live order updates
-- **Database ORM**: Lightweight SQLite ORM with migrations
-- **Security**: Helmet, CORS, rate limiting, input validation
-- **Logging**: Winston-based structured logging
-- **Health Checks**: Built-in health monitoring
-- **Docker Support**: Containerized deployment
-- **Testing**: Node.js native test framework
-- **Graceful Shutdown**: Proper process management
+- **Authentication**: JWT stored in secure HTTP-only cookies
+- **Database**: Sequelize ORM with MySQL support
+- **Default Admin**: automatic admin creation on startup
+- **Health monitoring**: `/health` endpoint with DB verification
+- **Real-time updates**: Socket.IO events for order dashboards
+- **Logging**: Winston logger with console and file transports
+- **Graceful shutdown**: handles uncaught exceptions and signals
+- **Security middleware**: Helmet, CORS, cookie parsing, and sessions
 
-## 🛠️ Tech Stack
+## 🧩 Tech Stack
 
-- **Runtime**: Node.js 18+
-- **Framework**: Express.js 5
-- **Database**: SQLite with better-sqlite3
-- **Real-time**: Socket.IO
-- **Security**: Helmet, CORS, express-rate-limit
-- **Validation**: Joi
-- **Logging**: Winston
-- **Testing**: Node.js test runner
+- Node.js 18+
+- Express 5
+- Sequelize
+- MySQL
+- Socket.IO
+- JWT
+- bcrypt
+- Joi
+- Winston
 
 ## 📋 Prerequisites
 
 - Node.js 18 or higher
-- npm or yarn
+- MySQL database
+- npm
 
 ## 🔧 Installation
 
-1. **Clone the repository**
+1. Clone the repository:
    ```bash
    git clone <repository-url>
-   cd order-management-backend
+   cd backend
    ```
 
-2. **Install dependencies**
+2. Install dependencies:
    ```bash
    npm install
    ```
 
-3. **Environment Setup**
-   ```bash
-   cp .env.example .env
-   ```
-
-   Edit `.env` with your configuration:
+3. Create a `.env` file with the required settings:
    ```env
    PORT=3000
    NODE_ENV=development
    CLIENT_URL=http://localhost:5173
-   SESSION_SECRET=your-super-secret-session-key
-   DATABASE_PATH=./database.db
+   SESSION_SECRET=your-session-secret
+   JWT_SECRET=your-jwt-secret
+   DB_NAME=your_database_name
+   DB_USER=your_database_user
+   DB_PASSWORD=your_database_password
+   DB_HOST=localhost
+   DB_PORT=3306
    LOG_LEVEL=info
-   ```
-
-4. **Database Setup**
-   ```bash
-   npm run db:migrate
-   npm run db:seed
+   ADMIN_USERNAME=admin
+   ADMIN_PASSWORD=admin_password
    ```
 
 ## 🚀 Running the Application
@@ -76,32 +73,57 @@ npm run dev
 npm start
 ```
 
-### Docker
-```bash
-docker-compose up --build
-```
+> Note: The server currently runs `sequelize.sync({ force: true })` on startup, which recreates database tables. Use this with caution in production.
 
 ## 🧪 Testing
 
+The repository includes a placeholder test file at `test/unit.test.mjs`.
+
+Run tests with:
 ```bash
-# Run all tests
 npm test
-
-# Run tests in watch mode
-npm run test:watch
-
-# Run tests with coverage
-npm run test:coverage
 ```
 
-## 📚 API Documentation
+## 🛣️ Project Structure
 
-### Authentication Endpoints
+- `index.mjs` - application entry point, middleware, routes, socket server, and startup logic
+- `index.helper.mjs` - Winston logger configuration
+- `connection/db.mjs` - Sequelize MySQL connection and health check helper
+- `controllers/auth.controller.mjs` - login, logout, update password, get current user, and default admin creation
+- `middleware/auth.middleware.mjs` - JWT cookie verification middleware
+- `models/user.model.mjs` - Sequelize user model and helper methods
+- `routes/auth.routes.mjs` - auth routes mount point
 
-#### POST /api/auth/login
-Authenticate a user and create a session.
+## 📌 Environment Variables
 
-**Request Body:**
+The application depends on these variables:
+
+- `PORT` - server port
+- `NODE_ENV` - `development` or `production`
+- `CLIENT_URL` - allowed frontend origin for CORS
+- `SESSION_SECRET` - Express session secret
+- `JWT_SECRET` - token signing secret
+- `DB_NAME` - MySQL database name
+- `DB_USER` - MySQL username
+- `DB_PASSWORD` - MySQL password
+- `DB_HOST` - MySQL host
+- `DB_PORT` - MySQL port
+- `LOG_LEVEL` - logger level (`info`, `debug`, etc.)
+- `ADMIN_USERNAME` - default admin username
+- `ADMIN_PASSWORD` - default admin password
+
+## 🔌 API Endpoints
+
+### Health Check
+- `GET /health`
+- Returns server and database status
+
+### Auth Routes (prefix: `/api/v1/auth`)
+
+#### `POST /api/v1/auth/login`
+Authenticate a user and issue a JWT cookie.
+
+Request body:
 ```json
 {
   "username": "string",
@@ -109,50 +131,13 @@ Authenticate a user and create a session.
 }
 ```
 
-**Response:**
-```json
-{
-  "ok": true,
-  "message": "Logged in successfully",
-  "user": {
-    "id": 1,
-    "username": "string",
-    "email": "string"
-  }
-}
-```
+#### `POST /api/v1/auth/logout`
+Clears the authentication cookie.
 
-#### POST /api/auth/logout
-Destroy the current user session.
+#### `POST /api/v1/auth/update-password`
+Updates username and password for an authenticated user.
 
-**Response:**
-```json
-{
-  "ok": true,
-  "message": "Logged out successfully"
-}
-```
-
-#### GET /api/auth/me
-Get current authenticated user information.
-
-**Response:**
-```json
-{
-  "ok": true,
-  "isAuthenticated": true,
-  "user": {
-    "id": 1,
-    "username": "string",
-    "email": "string"
-  }
-}
-```
-
-#### POST /api/auth/update-password
-Update user credentials (requires authentication).
-
-**Request Body:**
+Request body:
 ```json
 {
   "username": "string",
@@ -162,41 +147,39 @@ Update user credentials (requires authentication).
 }
 ```
 
-### Health Check
+#### `GET /api/v1/auth/me`
+Returns authenticated user information if the JWT cookie is valid.
 
-#### GET /health
-Check application and database health.
+## 🌐 Socket.IO Events
 
-**Response:**
-```json
-{
-  "status": "healthy",
-  "timestamp": "2024-01-01T00:00:00.000Z",
-  "environment": "production",
-  "services": {
-    "database": true,
-    "server": true
-  }
-}
-```
+The server supports real-time dashboard functionality with Socket.IO.
 
-## 🌐 Real-time Events
+- `join_dashboard` — join the dashboard room
+- `new_order` — emit new order data from clients
+- `order_update` — broadcast updated order data to dashboard clients
 
-### Socket.IO Events
-
-#### Connect to Dashboard
-```javascript
-const socket = io('http://localhost:3000');
+### Example
+```js
+const socket = io('http://localhost:3000', { withCredentials: true });
 
 socket.emit('join_dashboard');
-```
-
-#### Listen for Order Updates
-```javascript
 socket.on('order_update', (orderData) => {
-  console.log('New order:', orderData);
+  console.log('New order update:', orderData);
 });
 ```
+
+## 📁 Logging
+
+Logs are produced via Winston and stored in:
+- `logs/error.log`
+- `logs/combined.log`
+
+## ⚠️ Important Notes
+
+- Authentication uses JWT in an HTTP-only cookie, not a session token.
+- The auth middleware protects the `logout` and `update-password` routes.
+- The default admin user is created on startup when `ADMIN_USERNAME` and `ADMIN_PASSWORD` are set.
+- No migration scripts are currently included; Sequelize syncs models automatically.
 
 #### Send Order Update
 ```javascript
