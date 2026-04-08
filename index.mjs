@@ -1,17 +1,15 @@
-import dotenv from "dotenv";
+import "dotenv/config";
 import cors from "cors";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
 import http from "http";
 import express from "express";
 import session from "express-session";
 import { Server } from "socket.io";
-import winston from "winston";
+import cookieParser from "cookie-parser";
 import authRoutes from "./routes/auth.routes.mjs";
-import { checkDbConnection } from "./connection/db.mjs";
-
-// Load environment variables
-dotenv.config();
+import sequelize, { checkDbConnection } from "./connection/db.mjs";
+import { logger } from "./index.helper.mjs";
+import { createDefaultAdmin } from "./controllers/auth.controller.mjs";
 
 /**
  * ----------------------------------------
@@ -19,36 +17,14 @@ dotenv.config();
  * ----------------------------------------
  */
 const env = process.env;
-const PORT = parseInt(env.PORT) || 2000;
-const CLIENT_URL = env.CLIENT_URL || "https://ass-project-f.vercel.app";
-const SESSION_SECRET = env.SESSION_SECRET || "super-secret-key";
-const NODE_ENV = env.NODE_ENV || "development";
-const LOG_LEVEL = env.LOG_LEVEL || "info";
+const PORT = parseInt(env.PORT) || 3000;
+const CLIENT_URL = env.CLIENT_URL;
+const SESSION_SECRET = env.SESSION_SECRET;
+const NODE_ENV = env.NODE_ENV;
 
-/**
- * ----------------------------------------
- * 📝 LOGGER SETUP
- * ----------------------------------------
- */
-const logger = winston.createLogger({
-  level: LOG_LEVEL,
-  format: winston.format.combine(
-    winston.format.timestamp(),
-    winston.format.errors({ stack: true }),
-    winston.format.json()
-  ),
-  defaultMeta: { service: "order-management-api" },
-  transports: [
-    new winston.transports.Console({
-      format: winston.format.combine(
-        winston.format.colorize(),
-        winston.format.simple()
-      )
-    }),
-    new winston.transports.File({ filename: "logs/error.log", level: "error" }),
-    new winston.transports.File({ filename: "logs/combined.log" })
-  ]
-});
+if (!CLIENT_URL || !SESSION_SECRET) {
+  throw new Error("Missing required environment variables");
+}
 
 /**
  * ----------------------------------------
@@ -61,46 +37,26 @@ const app = express();
 app.set("trust proxy", 1);
 
 /**
- * Security Middleware
+ * Cookie Middleware
  */
-app.use(helmet({
-  contentSecurityPolicy: {
-    directives: {
-      defaultSrc: ["'self'"],
-      styleSrc: ["'self'", "'unsafe-inline'"],
-      scriptSrc: ["'self'"],
-      imgSrc: ["'self'", "data:", "https:"],
-    },
-  },
-}));
+app.use(cookieParser());
 
 /**
- * Rate Limiting
+ * Security Middleware
  */
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // limit each IP to 100 requests per windowMs
-  message: {
-    ok: false,
-    message: "Too many requests from this IP, please try again later."
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
-
-app.use(limiter);
-
-// Auth routes have stricter limits
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // limit each IP to 5 auth attempts per windowMs
-  message: {
-    ok: false,
-    message: "Too many authentication attempts, please try again later."
-  },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", CLIENT_URL],
+        styleSrc: ["'self'", "'unsafe-inline'", CLIENT_URL],
+        imgSrc: ["'self'", "data:", "https:", CLIENT_URL],
+        connectSrc: ["'self'", CLIENT_URL], // IMPORTANT for API + sockets
+      },
+    },
+  }),
+);
 
 /**
  * CORS Configuration
@@ -111,7 +67,7 @@ app.use(
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
-  })
+  }),
 );
 
 /**
@@ -135,7 +91,7 @@ app.use(
       sameSite: "lax",
       maxAge: 1000 * 60 * 60 * 24, // 1 day
     },
-  })
+  }),
 );
 
 /**
@@ -153,8 +109,8 @@ app.get("/health", (req, res) => {
       timestamp: new Date().toISOString(),
       services: {
         database: false,
-        server: true
-      }
+        server: true,
+      },
     });
   }
 
@@ -164,8 +120,8 @@ app.get("/health", (req, res) => {
     environment: NODE_ENV,
     services: {
       database: true,
-      server: true
-    }
+      server: true,
+    },
   });
 });
 
@@ -174,7 +130,7 @@ app.get("/health", (req, res) => {
  * 📦 API ROUTES
  * ----------------------------------------
  */
-app.use("/api/auth", authLimiter, authRoutes);
+app.use("/api/v1/auth", authRoutes);
 
 /**
  * ----------------------------------------
@@ -184,14 +140,14 @@ app.use("/api/auth", authLimiter, authRoutes);
 app.use((req, res) => {
   logger.warn(`404 - Route not found: ${req.method} ${req.path}`, {
     ip: req.ip,
-    userAgent: req.get("User-Agent")
+    userAgent: req.get("User-Agent"),
   });
 
   res.status(404).json({
     ok: false,
     message: "Route not found",
     path: req.path,
-    method: req.method
+    method: req.method,
   });
 });
 
@@ -207,7 +163,7 @@ app.use((err, req, res, _next) => {
     url: req.url,
     method: req.method,
     ip: req.ip,
-    userId: req.user?.id
+    userId: req.user?.id,
   });
 
   // Don't leak error details in production
@@ -215,7 +171,7 @@ app.use((err, req, res, _next) => {
   const errorResponse = {
     ok: false,
     message: isDevelopment ? err.message : "Internal Server Error",
-    ...(isDevelopment && { stack: err.stack })
+    ...(isDevelopment && { stack: err.stack }),
   };
 
   res.status(err.status || 500).json(errorResponse);
@@ -232,9 +188,9 @@ const io = new Server(server, {
   cors: {
     origin: CLIENT_URL,
     credentials: true,
-    methods: ["GET", "POST"]
+    methods: ["GET", "POST"],
   },
-  transports: ["websocket", "polling"]
+  transports: ["websocket", "polling"],
 });
 
 /**
@@ -257,7 +213,7 @@ io.use((socket, _next) => {
  */
 io.on("connection", (socket) => {
   logger.info(`Client connected: ${socket.id}`, {
-    ip: socket.handshake.address
+    ip: socket.handshake.address,
   });
 
   socket.on("join_dashboard", () => {
@@ -271,15 +227,17 @@ io.on("connection", (socket) => {
         throw new Error("Invalid order data");
       }
 
-      logger.info("New order received", { orderId: orderData.id, socketId: socket.id });
+      logger.info("New order received", {
+        orderId: orderData.id,
+        socketId: socket.id,
+      });
 
       // Broadcast to dashboard room
       io.to("dashboard").emit("order_update", orderData);
-
     } catch (err) {
       logger.error("Socket new_order error", {
         error: err.message,
-        socketId: socket.id
+        socketId: socket.id,
       });
       socket.emit("error", { message: "Failed to process order" });
     }
@@ -302,17 +260,17 @@ io.on("connection", (socket) => {
 process.on("uncaughtException", (err) => {
   logger.error("Uncaught Exception", {
     error: err.message,
-    stack: err.stack
+    stack: err.stack,
   });
-  process.exit(1);
+  server.close(() => process.exit(1));
 });
 
 process.on("unhandledRejection", (reason, promise) => {
   logger.error("Unhandled Rejection", {
     reason: reason?.message || reason,
-    promise
+    promise,
   });
-  process.exit(1);
+  server.close(() => process.exit(1));
 });
 
 /**
@@ -334,7 +292,7 @@ const gracefulShutdown = (signal) => {
   // Force shutdown after 10 seconds
   setTimeout(() => {
     logger.error("Forced shutdown after timeout");
-    process.exit(1);
+    server.close(() => process.exit(1));
   }, 10000);
 };
 
@@ -346,10 +304,22 @@ process.on("SIGINT", () => gracefulShutdown("SIGINT"));
  * 🟢 START SERVER
  * ----------------------------------------
  */
-server.listen(PORT, () => {
+server.listen(PORT, async () => {
+  await sequelize.authenticate();
+  await sequelize.sync({ force: true });
+  await createDefaultAdmin();
+
+  logger.info("default admin user ensured");
+  logger.info("Database connection established successfully");
   logger.info(`🚀 Server running on http://localhost:${PORT}`, {
     environment: NODE_ENV,
     port: PORT,
-    clientUrl: CLIENT_URL
+    clientUrl: CLIENT_URL,
   });
+
+  console.log(
+    `🚀 Server running on http://localhost:${PORT} in ${NODE_ENV} mode`,
+  );
+
+  console.log("default admin user ensured");
 });

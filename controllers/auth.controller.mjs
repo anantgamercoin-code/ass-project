@@ -1,46 +1,87 @@
 import bcrypt from "bcrypt";
 import Joi from "joi";
-import User from "../models/User.model.mjs";
+import jwt from "jsonwebtoken";
+import User from "../models/user.model.mjs";
+
+const isProd = process.env.NODE_ENV === "production";
 
 /**
  * ----------------------------------------
- * 🔐 LOGIN CONTROLLER
+ * 🔐 HELPERS
  * ----------------------------------------
  */
 
 /**
- * Validation schema for login
+ * Generate JWT token
  */
+function generateToken(user) {
+  return jwt.sign(
+    {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+    },
+    process.env.JWT_SECRET,
+    {
+      expiresIn: "1d",
+    },
+  );
+}
+
+/**
+ * Send token as secure cookie
+ */
+function sendAuthCookie(res, token) {
+  res.cookie("token", token, {
+    httpOnly: true, // 🔒 cannot access via JS
+    secure: isProd, // HTTPS only in prod
+    sameSite: isProd ? "none" : "lax", // 🔥 required for different frontend
+    maxAge: 24 * 60 * 60 * 1000, // 1 day
+  });
+}
+
+/**
+ * ----------------------------------------
+ * 🔐 VALIDATION SCHEMAS
+ * ----------------------------------------
+ */
+
 const loginSchema = Joi.object({
   username: Joi.string().min(3).max(50).required(),
   password: Joi.string().min(6).required(),
 });
 
+const updatePasswordSchema = Joi.object({
+  username: Joi.string().required(),
+  oldPassword: Joi.string().required(),
+  newPassword: Joi.string().required(),
+  newUsername: Joi.string().required(),
+});
+
+const createUserSchema = Joi.object({
+  username: Joi.string().required(),
+  email: Joi.string().email().required(),
+  password: Joi.string().required(),
+});
+
 /**
- * Authenticates a user and creates a session.
- *
- * @param {import("express").Request} req
- * @param {import("express").Response} res
- * @returns {Promise<void>}
+ * ----------------------------------------
+ * 🔐 LOGIN
+ * ----------------------------------------
  */
 export async function login(req, res) {
   try {
-    // ✅ Validate input
     const { error, value } = loginSchema.validate(req.body);
     if (error) {
       return res.status(400).json({
         ok: false,
-        message: "Validation failed",
-        details: error.details[0].message,
+        message: error.details[0].message,
       });
     }
 
     const { username, password } = value;
 
-    // 🔍 Find user
-    const user = User.findOne({
-      where: { username },
-    });
+    const user = await User.findByUsername(username);
 
     if (!user) {
       return res.status(401).json({
@@ -49,7 +90,6 @@ export async function login(req, res) {
       });
     }
 
-    // 🔑 Compare password
     const isMatch = await bcrypt.compare(password, user.password);
 
     if (!isMatch) {
@@ -59,25 +99,19 @@ export async function login(req, res) {
       });
     }
 
-    // ✅ Create session
-    req.session.user = {
-      id: user.id,
-      username: user.username,
-      email: user.email,
-    };
+    // 🔐 Generate token
+    const token = generateToken(user);
+
+    // 🍪 Send cookie
+    sendAuthCookie(res, token);
 
     return res.json({
       ok: true,
       message: "Logged in successfully",
-      user: {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-      },
+      user: User.sanitize(user),
     });
   } catch (err) {
     console.error("[AUTH][LOGIN ERROR]", err);
-
     return res.status(500).json({
       ok: false,
       message: "Login failed",
@@ -87,35 +121,24 @@ export async function login(req, res) {
 
 /**
  * ----------------------------------------
- * 🚪 LOGOUT CONTROLLER
+ * 🚪 LOGOUT
  * ----------------------------------------
- */
-
-/**
- * Destroys user session.
- *
- * @param {import("express").Request} req
- * @param {import("express").Response} res
  */
 export function logout(req, res) {
   try {
-    req.session.destroy((err) => {
-      if (err) {
-        console.error("[AUTH][LOGOUT ERROR]", err);
-        return res.status(500).json({
-          ok: false,
-          message: "Logout failed",
-        });
-      }
+    // ❌ Clear cookie
+    res.clearCookie("token", {
+      httpOnly: true,
+      sameSite: isProd ? "none" : "lax",
+      secure: isProd,
+    });
 
-      res.json({
-        ok: true,
-        message: "Logged out successfully",
-      });
+    return res.json({
+      ok: true,
+      message: "Logged out successfully",
     });
   } catch (err) {
-    console.error("[AUTH][LOGOUT CRASH]", err);
-
+    console.error("[AUTH][LOGOUT ERROR]", err);
     return res.status(500).json({
       ok: false,
       message: "Logout failed",
@@ -128,41 +151,19 @@ export function logout(req, res) {
  * 🔑 UPDATE PASSWORD
  * ----------------------------------------
  */
-
-/**
- * Validation schema for password update
- */
-const updatePasswordSchema = Joi.object({
-  username: Joi.string().min(3).max(50).required(),
-  oldPassword: Joi.string().min(6).required(),
-  newPassword: Joi.string().min(6).required(),
-  newUsername: Joi.string().min(3).max(50).required(),
-});
-
-/**
- * Updates username and password securely.
- *
- * @param {import("express").Request} req
- * @param {import("express").Response} res
- * @returns {Promise<void>}
- */
 export async function updatePassword(req, res) {
   try {
-    // ✅ Validate input
     const { error, value } = updatePasswordSchema.validate(req.body);
     if (error) {
       return res.status(400).json({
         ok: false,
-        message: "Validation failed",
-        details: error.details[0].message,
+        message: error.details[0].message,
       });
     }
 
     const { username, oldPassword, newPassword, newUsername } = value;
 
-    const user = User.findOne({
-      where: { username },
-    });
+    const user = await User.findByUsername(username);
 
     if (!user) {
       return res.status(404).json({
@@ -182,17 +183,17 @@ export async function updatePassword(req, res) {
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-    User.update(
-      {
-        username: newUsername,
-        password: hashedPassword,
-      },
-      { where: { id: user.id } },
-    );
+    const updated = await User.safeUpdate(user.id, {
+      username: newUsername,
+      password: hashedPassword,
+      updated_at: new Date(),
+    });
 
-    // 🔥 update session also
-    if (req.session?.user) {
-      req.session.user.username = newUsername;
+    if (!updated) {
+      return res.status(500).json({
+        ok: false,
+        message: "Update failed",
+      });
     }
 
     return res.json({
@@ -201,7 +202,6 @@ export async function updatePassword(req, res) {
     });
   } catch (err) {
     console.error("[AUTH][UPDATE ERROR]", err);
-
     return res.status(500).json({
       ok: false,
       message: "Update failed",
@@ -213,21 +213,16 @@ export async function updatePassword(req, res) {
  * ----------------------------------------
  * 👤 GET CURRENT USER
  * ----------------------------------------
- */
-
-/**
- * Returns current authenticated user session.
  *
- * @param {import("express").Request} req
- * @param {import("express").Response} res
+ * Uses auth middleware (req.user)
  */
-export const getMe = (req, res) => {
+export function getMe(req, res) {
   try {
-    if (req.session?.user) {
+    if (req.user) {
       return res.json({
         ok: true,
         isAuthenticated: true,
-        user: req.session.user,
+        user: req.user,
       });
     }
 
@@ -238,107 +233,60 @@ export const getMe = (req, res) => {
     });
   } catch (err) {
     console.error("[AUTH][GETME ERROR]", err);
-
     return res.status(500).json({
       ok: false,
-      isAuthenticated: false,
       message: "Failed to get user info",
     });
   }
-};
+}
 
 /**
  * ----------------------------------------
- * 🆕 CREATE USER (REGISTER)
+ * 👑 CREATE DEFAULT ADMIN (ON SERVER START)
  * ----------------------------------------
- */
-
-/**
- * Validation schema for user creation
- */
-const createUserSchema = Joi.object({
-  username: Joi.string().min(3).max(50).required(),
-  email: Joi.string().email().required(),
-  password: Joi.string().min(6).required(),
-});
-
-/**
- * Creates a new user securely.
  *
- * @param {import("express").Request} req
- * @param {import("express").Response} res
+ * Ensures that at least one admin user exists.
+ * Uses environment variables for credentials.
+ *
+ * Safe for production: will NOT create duplicate admin.
+ *
  * @returns {Promise<void>}
  */
-export async function createUser(req, res) {
+export const createDefaultAdmin = async () => {
   try {
-    // ✅ Validate input
-    const { error, value } = createUserSchema.validate(req.body);
+    const ADMIN_USERNAME = process.env.ADMIN_USERNAME;
+    const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
-    if (error) {
-      return res.status(400).json({
-        ok: false,
-        message: "Validation failed",
-        details: error.details[0].message,
-      });
+    console.log(ADMIN_PASSWORD, ADMIN_USERNAME);
+
+    // ✅ Validate env
+    if (!ADMIN_USERNAME || !ADMIN_PASSWORD) {
+      throw new Error("Missing ADMIN_USERNAME or ADMIN_PASSWORD in .env");
     }
 
-    const { username, email, password } = value;
+    // 🔍 Check if admin already exists
+    const existingAdmin = await User.findOne({
+      where: { username: ADMIN_USERNAME },
+    });
 
-    // 🔍 Check existing user (safe helpers)
-    const existingByEmail = User.findByEmail(email);
-    if (existingByEmail) {
-      return res.status(409).json({
-        ok: false,
-        message: "Email already in use",
-      });
-    }
-
-    const existingByUsername = User.findByUsername(username);
-    if (existingByUsername) {
-      return res.status(409).json({
-        ok: false,
-        message: "Username already taken",
-      });
+    if (existingAdmin) {
+      console.log("✔ Admin already exists");
+      return;
     }
 
     // 🔐 Hash password
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const saltRounds = 10;
+    const hashedPassword = await bcrypt.hash(ADMIN_PASSWORD, saltRounds);
 
-    // 💾 Create user (safeCreate prevents crash)
-    const newUser = User.safeCreate({
-      username,
-      email,
+    // 🧑‍💻 Create admin user
+    await User.create({
+      username: ADMIN_USERNAME,
       password: hashedPassword,
+      role: "admin", // important for future role checks
     });
 
-    if (!newUser) {
-      return res.status(500).json({
-        ok: false,
-        message: "Failed to create user",
-      });
-    }
-
-    // 🔥 Auto login (optional but useful)
-    req.session.user = {
-      id: newUser.id,
-      username: newUser.username,
-      email: newUser.email,
-    };
-
-    // ✅ Remove password before sending
-    const safeUser = User.sanitize(newUser);
-
-    return res.status(201).json({
-      ok: true,
-      message: "User created successfully",
-      user: safeUser,
-    });
-  } catch (err) {
-    console.error("[AUTH][CREATE USER ERROR]", err);
-
-    return res.status(500).json({
-      ok: false,
-      message: "User creation failed",
-    });
+    console.log("🚀 Default admin created successfully");
+  } catch (error) {
+    console.error("❌ Error creating default admin:", error.message);
   }
-}
+};

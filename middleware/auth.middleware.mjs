@@ -1,98 +1,48 @@
-/**
- * ----------------------------------------
- * 🔐 AUTH MIDDLEWARE
- * ----------------------------------------
- */
+import jwt from "jsonwebtoken";
 
 /**
- * Middleware to protect routes.
- * Ensures user is authenticated via session.
+ * ----------------------------------------
+ * 🔐 AUTH MIDDLEWARE (JWT + COOKIE)
+ * ----------------------------------------
  *
- * Adds `req.user` for downstream usage.
+ * Protects routes using JWT stored in HTTP-only cookies.
+ * No session required.
  *
- * @param {import("express").Request} req
- * @param {import("express").Response} res
- * @param {import("express").NextFunction} next
- * @returns {void}
- *
- * @example
- * router.get("/profile", auth, (req, res) => {
- *   res.json(req.user);
- * });
+ * - Reads token from cookie
+ * - Verifies token
+ * - Attaches user to req.user
  */
 export default function auth(req, res, next) {
   try {
-    // ✅ Check session existence
-    if (!req.session || !req.session.user) {
+    // 🍪 Get token from cookie
+    const token = req.cookies?.token;
+
+    if (!token) {
       return res.status(401).json({
         ok: false,
-        message: "Unauthorized",
+        message: "Unauthorized - No token",
       });
     }
 
-    // ✅ Attach user to request (safe access)
-    req.user = req.session.user;
+    // 🔐 Verify token
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+    // ✅ Attach user to request
+    req.user = {
+      id: decoded.id,
+      username: decoded.username,
+      role: decoded.role,
+    };
 
     return next();
   } catch (error) {
     console.error("[AUTH MIDDLEWARE ERROR]", {
       message: error.message,
-      stack: error.stack,
     });
 
-    return res.status(500).json({
+    return res.status(401).json({
       ok: false,
-      message: "Authentication failed",
+      message: "Unauthorized - Invalid or expired token",
     });
   }
 }
-
-/**
- * ----------------------------------------
- * OPTIONAL HELPERS (NON-BREAKING)
- * ----------------------------------------
- */
-
-/**
- * Optional middleware to allow only specific roles.
- * (Only works if you store role in session)
- *
- * @param {...string} roles
- * @returns {Function}
- *
- * @example
- * router.get("/admin", auth, allowRoles("admin"), handler);
- */
-export const allowRoles = (...roles) => {
-  return (req, res, next) => {
-    try {
-      const user = req.session?.user;
-
-      if (!user || !roles.includes(user.role)) {
-        return res.status(403).json({
-          ok: false,
-          message: "Forbidden",
-        });
-      }
-
-      next();
-    } catch (error) {
-      console.error("[ROLE AUTH ERROR]", error.message);
-
-      return res.status(500).json({
-        ok: false,
-        message: "Authorization failed",
-      });
-    }
-  };
-};
-
-/**
- * Checks if request is authenticated (utility function)
- *
- * @param {import("express").Request} req
- * @returns {boolean}
- */
-export const isAuthenticated = (req) => {
-  return !!req.session?.user;
-};

@@ -1,7 +1,6 @@
 import express from "express";
 import auth from "../middleware/auth.middleware.mjs";
 import {
-  createUser,
   getMe,
   login,
   logout,
@@ -37,7 +36,6 @@ const asyncHandler = (fn) => (req, res, next) =>
  * @access  Public
  */
 router.post("/login", asyncHandler(login));
-router.post("/register", asyncHandler(createUser));
 
 /**
  * ----------------------------------------
